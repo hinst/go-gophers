@@ -2,7 +2,8 @@ package gophers
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"encoding/xml"
 	"io"
 	"os"
@@ -14,7 +15,7 @@ import (
 func ReadJsonFile[T any](filePath string, receiver T) T {
 	var file = AssertResultError(os.Open(filePath))
 	defer IoCloseSilently(file)
-	AssertError(json.NewDecoder(file).Decode(receiver))
+	AssertError(json.UnmarshalRead(file, receiver))
 	return receiver
 }
 
@@ -39,7 +40,7 @@ func WriteBytesFile(filePath string, data []byte) {
 }
 
 func WriteJsonFile[T any](filePath string, data T) {
-	var jsonBytes = AssertResultError(json.MarshalIndent(data, "", "\t"))
+	var jsonBytes = AssertResultError(json.Marshal(data, jsontext.WithIndent("\t")))
 	jsonBytes = append(jsonBytes, '\n')
 	AssertError(os.WriteFile(filePath, jsonBytes, file_mode.USER_RW))
 }

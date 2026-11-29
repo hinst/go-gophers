@@ -1,7 +1,7 @@
 package gophers
 
 import (
-	"encoding/json"
+	json "encoding/json/v2"
 )
 
 func EncodeJson[T any](value T) []byte {
