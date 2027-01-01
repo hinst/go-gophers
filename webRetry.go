@@ -2,8 +2,10 @@ package gophers
 
 import (
 	"errors"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -23,24 +25,46 @@ func (me WebRetry) isNetworkError(err error) bool {
 	return errors.As(err, &netErr)
 }
 
+func (me WebRetry) getRetryAfter(response *http.Response) time.Duration {
+	var value = response.Header.Get("Retry-After")
+	if value == "" {
+		return 0
+	}
+	var seconds, err = strconv.ParseUint(value, 10, 64)
+	if err == nil {
+		return time.Duration(min(seconds, uint64(math.MaxInt64/time.Second))) * time.Second
+	}
+	var date, dateError = http.ParseTime(value)
+	if dateError == nil {
+		return time.Until(date)
+	}
+	return 0
+}
+
+// Run retries network errors and HTTP 429 responses using exponential backoff.
+// Retry-After sets a minimum delay. The caller owns the final response body.
 func (me WebRetry) Run(client *http.Client, requestFactory RequestFactory) (*http.Response, error) {
-	var latestError error
-	for attempt := 0; attempt < me.GetAttemptLimit(); attempt++ {
+	var attemptLimit = me.GetAttemptLimit()
+	for attempt := 0; ; attempt++ {
 		var request = requestFactory()
 		var response, currentError = client.Do(request)
+		var isLastAttempt = attempt == attemptLimit-1
+		var delay = me.GetCurrentDelay(attempt)
 		if currentError == nil {
-			return response, nil
+			if response.StatusCode != http.StatusTooManyRequests || isLastAttempt {
+				return response, nil
+			}
+			delay = max(delay, me.getRetryAfter(response))
+			response.Body.Close()
+		} else if !me.isNetworkError(currentError) || isLastAttempt {
+			return nil, currentError
 		}
-		latestError = currentError
-		if !me.isNetworkError(currentError) {
-			break
-		}
-		var isLastAttempt = attempt == me.GetAttemptLimit()-1
-		if !isLastAttempt {
-			time.Sleep(me.GetCurrentDelay(attempt))
+		select {
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		case <-time.After(delay):
 		}
 	}
-	return nil, latestError
 }
 
 func (me WebRetry) GetCurrentDelay(attempt int) time.Duration {
