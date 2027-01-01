@@ -31,26 +31,34 @@ func (me WebRetry) getRetryAfter(response *http.Response) time.Duration {
 	return 0
 }
 
+func (me WebRetry) getCurrentDelay(attemptIndex int, response *http.Response) time.Duration {
+	var delay = me.getStackedDelay(attemptIndex)
+	if response != nil {
+		delay = max(delay, me.getRetryAfter(response))
+	}
+	return delay
+}
+
 // Run retries client.Do errors and HTTP 429 responses using exponential backoff.
 // Retry-After sets a minimum delay. The caller owns the final response body.
 func (me WebRetry) Run(client *http.Client, requestFactory RequestFactory) (*http.Response, error) {
-	var lastAttempt = me.GetAttemptLimit() - 1
-	for attempt := 0; ; attempt++ {
+	var response *http.Response
+	var networkError error
+	for attemptIndex := 0; attemptIndex < me.getAttemptLimit(); attemptIndex++ {
 		var request = requestFactory()
-		var response, networkError = client.Do(request)
+		response, networkError = client.Do(request)
 		if networkError != nil {
-			// A failed redirect can return a response with an already closed body.
-			response = nil
-		} else if response.StatusCode != http.StatusTooManyRequests {
+			response = nil // ignore invalid response
+		}
+		var shouldRetry = me.shouldRetry(response, networkError)
+		if !shouldRetry {
 			return response, nil
 		}
-		if attempt == lastAttempt {
-			return response, networkError
+		if attemptIndex == me.getAttemptLimit()-1 {
+			break // last attempt
 		}
-
-		var delay = me.GetCurrentDelay(attempt)
+		var delay = me.getCurrentDelay(attemptIndex, response)
 		if response != nil {
-			delay = max(delay, me.getRetryAfter(response))
 			response.Body.Close()
 		}
 		select {
@@ -59,24 +67,30 @@ func (me WebRetry) Run(client *http.Client, requestFactory RequestFactory) (*htt
 		case <-time.After(delay):
 		}
 	}
+	return response, networkError
 }
 
-func (me WebRetry) GetCurrentDelay(attempt int) time.Duration {
-	var delay = me.GetDelay()
+func (me WebRetry) shouldRetry(response *http.Response, networkError error) bool {
+	return networkError != nil ||
+		response != nil && response.StatusCode == http.StatusTooManyRequests
+}
+
+func (me WebRetry) getStackedDelay(attempt int) time.Duration {
+	var delay = me.getDelay()
 	for range attempt {
 		delay *= 2
 	}
 	return delay
 }
 
-func (me WebRetry) GetDelay() time.Duration {
+func (me WebRetry) getDelay() time.Duration {
 	if me.Delay > 0 {
 		return me.Delay
 	}
 	return webRetryDefaultInitialDelay
 }
 
-func (me WebRetry) GetAttemptLimit() int {
+func (me WebRetry) getAttemptLimit() int {
 	if me.AttemptLimit > 0 {
 		return me.AttemptLimit
 	}
