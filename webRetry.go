@@ -1,9 +1,7 @@
 package gophers
 
 import (
-	"errors"
 	"math"
-	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -16,14 +14,6 @@ type WebRetry struct {
 
 const webRetryDefaultAttemptLimit = 4
 const webRetryDefaultInitialDelay = 2 * time.Second
-
-func (me WebRetry) isNetworkError(err error) bool {
-	if err == nil {
-		return false
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr)
-}
 
 func (me WebRetry) getRetryAfter(response *http.Response) time.Duration {
 	var value = response.Header.Get("Retry-After")
@@ -41,23 +31,27 @@ func (me WebRetry) getRetryAfter(response *http.Response) time.Duration {
 	return 0
 }
 
-// Run retries network errors and HTTP 429 responses using exponential backoff.
+// Run retries client.Do errors and HTTP 429 responses using exponential backoff.
 // Retry-After sets a minimum delay. The caller owns the final response body.
 func (me WebRetry) Run(client *http.Client, requestFactory RequestFactory) (*http.Response, error) {
-	var attemptLimit = me.GetAttemptLimit()
+	var lastAttempt = me.GetAttemptLimit() - 1
 	for attempt := 0; ; attempt++ {
 		var request = requestFactory()
-		var response, currentError = client.Do(request)
-		var isLastAttempt = attempt == attemptLimit-1
+		var response, networkError = client.Do(request)
+		if networkError != nil {
+			// A failed redirect can return a response with an already closed body.
+			response = nil
+		} else if response.StatusCode != http.StatusTooManyRequests {
+			return response, nil
+		}
+		if attempt == lastAttempt {
+			return response, networkError
+		}
+
 		var delay = me.GetCurrentDelay(attempt)
-		if currentError == nil {
-			if response.StatusCode != http.StatusTooManyRequests || isLastAttempt {
-				return response, nil
-			}
+		if response != nil {
 			delay = max(delay, me.getRetryAfter(response))
 			response.Body.Close()
-		} else if !me.isNetworkError(currentError) || isLastAttempt {
-			return nil, currentError
 		}
 		select {
 		case <-request.Context().Done():

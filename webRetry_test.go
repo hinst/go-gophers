@@ -27,6 +27,12 @@ func (body *webRetryBody) Close() error {
 	return nil
 }
 
+func webRetryRequestFactory(ctx context.Context) RequestFactory {
+	return func() *http.Request {
+		return AssertResultError(http.NewRequestWithContext(ctx, http.MethodGet, "https://example.org", nil))
+	}
+}
+
 func TestWebRetryRateLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var start = time.Now()
@@ -46,9 +52,7 @@ func TestWebRetryRateLimit(t *testing.T) {
 			attempts++
 			return response, nil
 		})}
-		var response, err = (WebRetry{}).Run(client, func() *http.Request {
-			return AssertResultError(http.NewRequest(http.MethodGet, "https://example.org", nil))
-		})
+		var response, err = (WebRetry{}).Run(client, webRetryRequestFactory(t.Context()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,9 +79,7 @@ func TestWebRetryFinalResponse(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader("limited"))}, nil
 		})}
 		var retry = WebRetry{AttemptLimit: 3, Delay: time.Second}
-		var response, err = retry.Run(client, func() *http.Request {
-			return AssertResultError(http.NewRequest(http.MethodGet, "https://example.org", nil))
-		})
+		var response, err = retry.Run(client, webRetryRequestFactory(t.Context()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,9 +103,7 @@ func TestWebRetryCancellation(t *testing.T) {
 			attempts++
 			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody}, nil
 		})}
-		var _, err = (WebRetry{}).Run(client, func() *http.Request {
-			return AssertResultError(http.NewRequestWithContext(ctx, http.MethodGet, "https://example.org", nil))
-		})
+		var _, err = (WebRetry{}).Run(client, webRetryRequestFactory(ctx))
 		if !errors.Is(err, context.DeadlineExceeded) || attempts != 1 {
 			t.Fatalf("err = %v, attempts = %d", err, attempts)
 		}
