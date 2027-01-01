@@ -34,6 +34,7 @@ func webRetryRequestFactory(ctx context.Context) RequestFactory {
 	}
 }
 
+// Check retry delays and response body handling after HTTP 429 responses.
 func TestWebRetryRateLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var start = time.Now()
@@ -74,6 +75,7 @@ func TestWebRetryRateLimit(t *testing.T) {
 	})
 }
 
+// Verify that Run returns the last response immediately at the attempt limit.
 func TestWebRetryFinalResponse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var start = time.Now()
@@ -103,6 +105,7 @@ func TestWebRetryFinalResponse(t *testing.T) {
 	})
 }
 
+// Verify that a context deadline interrupts backoff before the next attempt.
 func TestWebRetryCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// The deadline interrupts the default 2s backoff before a second request can start.
